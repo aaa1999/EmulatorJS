@@ -1,0 +1,446 @@
+<!DOCTYPE html>
+<html lang="zh">
+    <head>
+        <meta charset="utf-8">
+        <title>NES 启动器</title>
+        <link rel="icon" href="docs/favicon.ico" type="image/vnd.microsoft.icon">
+        <meta name="viewport" content="width = device-width, initial-scale = 1">
+        <style>
+            body, html {
+                height: 100%;
+                background-color: black;
+                color: white;
+            }
+
+            body {
+                margin: 0;
+                overflow: hidden;
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                flex-direction: column;
+                font-family: monospace;
+                font-weight: bold;
+            }
+
+            #display {
+                width: 100%;
+                height: 100%;
+            }
+
+            .panel {
+                color: #aaa;
+                width: 30em;
+                max-width: 80%;
+                background-color: #333;
+                border-radius: 0.4em;
+                border: 2px solid #555;
+                margin: 5px;
+                padding: 10px;
+                font-size: 16px;
+                text-align: center;
+                overflow: hidden;
+            }
+
+            .panel:hover {
+                border-color: #1AAFFF;
+                color: #ddd
+            }
+
+            #library {
+                max-height: 40vh;
+                overflow-y: auto;
+            }
+
+            #library h2, #import h2 {
+                margin: 0 0 8px;
+                font-size: 16px;
+                color: #ddd;
+            }
+
+            #romList {
+                list-style: none;
+                margin: 0;
+                padding: 0;
+            }
+
+            #romList li {
+                margin: 4px 0;
+            }
+
+            .romButton {
+                width: 100%;
+                box-sizing: border-box;
+                text-align: left;
+                overflow: hidden;
+                text-overflow: ellipsis;
+                white-space: nowrap;
+            }
+
+            #emptyHint {
+                color: #777;
+                font-weight: normal;
+                font-size: 14px;
+            }
+
+            #import {
+                position: relative;
+                height: 6em;
+                display: flex;
+                align-items: center;
+                justify-content: center;
+            }
+
+            #controlHint {
+                position: fixed;
+                bottom: 60px;
+                left: 50%;
+                transform: translateX(-50%);
+                background-color: rgba(0, 0, 0, 0.75);
+                color: #ddd;
+                border: 1px solid #555;
+                border-radius: 0.4em;
+                padding: 8px 16px;
+                font-size: 14px;
+                font-weight: normal;
+                white-space: nowrap;
+                z-index: 9999;
+                opacity: 1;
+                transition: opacity 1s;
+                pointer-events: none;
+            }
+
+            #import[drag] {
+                border-color: #1AAFFF;
+                color: #ddd
+            }
+
+            #importInput {
+                cursor: pointer;
+                position: absolute;
+                left: 0;
+                top: 0;
+                width: 100%;
+                height: 100%;
+                opacity: 0;
+            }
+
+            /* A/B 按钮放大（50→68px），整个按钮区域均可按下
+               （b_a/b_b 是核心 id 类，不会影响 Start/Select/Fast/Slow 等长条按钮） */
+            .ejs_virtualGamepad_parent .b_a,
+            .ejs_virtualGamepad_parent .b_b {
+                width: 68px;
+                height: 68px;
+                line-height: 68px;
+                font-size: 34px !important;
+            }
+
+            /* border-radius 会裁剪命中区域，圆外角落点不到；
+               用伪元素把命中区补回完整方形，整个按钮区域均可按下 */
+            .ejs_virtualGamepad_parent .b_a::before,
+            .ejs_virtualGamepad_parent .b_b::before {
+                content: "";
+                position: absolute;
+                inset: 0;
+                border-radius: 0;
+            }
+
+            /* 帧率监视器：右上角小字，显示 fps 与最差帧间隔（卡顿指标） */
+            #fpsMeter {
+                position: fixed;
+                top: 8px;
+                right: 10px;
+                z-index: 10001;
+                font-family: monospace;
+                font-size: 13px;
+                font-weight: normal;
+                color: #7fff7f;
+                background: rgba(0, 0, 0, 0.45);
+                padding: 2px 8px;
+                border-radius: 4px;
+                pointer-events: none;
+            }
+
+            /* 手柄整体下移 15px（默认父容器 bottom:50px） */
+            body .ejs_virtualGamepad_parent {
+                bottom: 35px;
+            }
+
+            /* 方向键：触控容器加大到 220x220（不可见，决定可点击范围），
+               视觉十字收缩到 130px 居中显示——视觉更小巧、点击区更大 */
+            .ejs_virtualGamepad_parent .ejs_virtualGamepad_left {
+                width: 220px;
+                height: 220px;
+                bottom: -10px;
+            }
+            .ejs_virtualGamepad_parent .ejs_dpad_horizontal {
+                width: 130px;
+                height: 34px;
+                left: 50%;
+                top: 50%;
+                transform: translate(-50%, -50%);
+            }
+            .ejs_virtualGamepad_parent .ejs_dpad_vertical {
+                width: 34px;
+                height: 130px;
+                left: 50%;
+                top: 50%;
+                transform: translate(-50%, -50%);
+            }
+        </style>
+    </head>
+    <body>
+        <h1>NES 启动器</h1>
+        <div id="library" class="panel">
+            <h2>roms/ 目录中的游戏</h2>
+            <ul id="romList"></ul>
+            <div id="emptyHint">把 .nes 文件放进 roms/ 文件夹后刷新本页</div>
+        </div>
+        <div id="import" class="panel">
+            <input type="file" id="importInput" title="导入 ROM"
+                />
+            <span>点击导入 .nes / .zip 文件（导入后会保存到列表）</span>
+        </div>
+
+        <script>
+            const NES_EXTENSIONS = ["nes", "fds", "unf", "unif"];
+
+            // 通过文件头嗅探真实格式：iNES 头 → NES 核心；0x104 处 GB logo → Game Boy 核心
+            // （流传的 ROM 常有后缀与实际格式不符，例如 GB 版三国志被命名为 .nes）
+            function detectCore(bytes) {
+                const isINES = bytes.length > 4 &&
+                    bytes[0] === 0x4E && bytes[1] === 0x45 && bytes[2] === 0x53 && bytes[3] === 0x1A;
+                if (isINES) return "nes";
+                const isGB = bytes.length > 0x108 &&
+                    bytes[0x104] === 0xCE && bytes[0x105] === 0xED &&
+                    bytes[0x106] === 0x66 && bytes[0x107] === 0x66;
+                if (isGB) return "gb";
+                return "nes";
+            }
+
+            const romList = document.getElementById("romList");
+            const emptyHint = document.getElementById("emptyHint");
+            const importInput = document.getElementById("importInput");
+            const importBox = document.getElementById("import");
+
+            // 导入的游戏保存到 IndexedDB，重启应用后列表仍然可见
+            const DB_NAME = "nes-roms", STORE = "roms";
+            function openDb() {
+                return new Promise((resolve, reject) => {
+                    const req = indexedDB.open(DB_NAME, 1);
+                    req.onupgradeneeded = () => req.result.createObjectStore(STORE);
+                    req.onsuccess = () => resolve(req.result);
+                    req.onerror = () => reject(req.error);
+                });
+            }
+            function dbPut(name, buffer) {
+                return openDb().then(db => new Promise((resolve, reject) => {
+                    const tx = db.transaction(STORE, "readwrite");
+                    tx.objectStore(STORE).put(buffer, name);
+                    tx.oncomplete = resolve;
+                    tx.onerror = () => reject(tx.error);
+                }));
+            }
+            function dbKeys() {
+                return openDb().then(db => new Promise((resolve, reject) => {
+                    const req = db.transaction(STORE).objectStore(STORE).getAllKeys();
+                    req.onsuccess = () => resolve(req.result || []);
+                    req.onerror = () => reject(req.error);
+                }));
+            }
+            function dbGet(name) {
+                return openDb().then(db => new Promise((resolve, reject) => {
+                    const req = db.transaction(STORE).objectStore(STORE).get(name);
+                    req.onsuccess = () => resolve(req.result);
+                    req.onerror = () => reject(req.error);
+                }));
+            }
+            function isGameFile(name) {
+                const ext = name.split(".").pop().toLowerCase();
+                return [...NES_EXTENSIONS, "gb", "gbc", "zip"].includes(ext);
+            }
+            function addRomButton(name, onClick) {
+                const li = document.createElement("li");
+                const button = document.createElement("button");
+                button.className = "romButton";
+                button.textContent = name;
+                button.onclick = onClick;
+                li.appendChild(button);
+                romList.appendChild(li);
+            }
+            async function startBundled(file) {
+                const response = await fetch(`roms/${encodeURI(file)}`);
+                if (!response.ok) throw new Error(`HTTP ${response.status}`);
+                const bytes = new Uint8Array(await response.arrayBuffer());
+                const core = detectCore(bytes);
+                start(URL.createObjectURL(new Blob([bytes])), file, core);
+            }
+            async function startImported(name) {
+                const buffer = await dbGet(name);
+                if (!buffer) return;
+                const bytes = new Uint8Array(buffer);
+                start(URL.createObjectURL(new Blob([bytes])), name, detectCore(bytes));
+            }
+
+            async function loadRomList() {
+                let files = [];
+                try {
+                    // 目录列表可能被浏览器缓存（http-server 默认缓存 1 小时），加时间戳强制取最新
+                    const response = await fetch("roms/?t=" + Date.now());
+                    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+                    const html = await response.text();
+                    const doc = new DOMParser().parseFromString(html, "text/html");
+                    files = [...doc.querySelectorAll("a[href]")]
+                        .map(a => decodeURIComponent(a.getAttribute("href")).replace(/^\.\//, ""))
+                        .filter(name => name !== "../" && !name.endsWith("/"))
+                        .filter(isGameFile);
+                } catch (e) {
+                    emptyHint.textContent = "读取 roms/ 目录失败: " + e.message;
+                }
+                // 合并已导入保存的游戏
+                let imported = [];
+                try {
+                    imported = (await dbKeys()).filter(isGameFile)
+                        .filter(name => !files.includes(name));
+                } catch (e) {
+                    console.warn("读取导入列表失败:", e);
+                }
+                if (files.length > 0 || imported.length > 0) {
+                    emptyHint.style.display = "none";
+                }
+                for (const file of [...files, ...imported].sort((a, b) => a.localeCompare(b))) {
+                    if (files.includes(file)) {
+                        addRomButton(file, () => startBundled(file));
+                    } else {
+                        addRomButton(file, () => startImported(file));
+                    }
+                }
+            }
+
+            function start(url, fileName, core) {
+                romList.parentElement.remove();
+                importBox.remove();
+
+                const display = document.createElement("div");
+                const game = document.createElement("div");
+                game.id = "game";
+                display.id = "display";
+                display.appendChild(game);
+                document.body.appendChild(display);
+
+                const parts = fileName.split(".");
+                parts.splice(parts.length - 1, 1);
+
+                window.EJS_player = "#game";
+                window.EJS_gameName = parts.join(".");
+                window.EJS_gameUrl = url;
+                window.EJS_core = core || "nes";
+                window.EJS_pathtodata = "data/";
+                window.EJS_startOnLoaded = true;
+                window.EJS_askBeforeExit = false;
+                window.EJS_onGameStart = showControlHint;
+                // 默认显示虚拟手柄，配合鼠标事件补丁即可纯鼠标游玩
+                window.EJS_defaultOptions = { "virtual-gamepad": "enabled" };
+                // 自定义手柄布局：B 键低于 A 键（斜向排列、间距收紧），NES 与 GB 通用
+                window.EJS_VirtualGamepadSettings = [
+                    { "type": "button", "text": "A", "id": "a", "location": "right", "right": 5, "top": 40, "bold": true, "input_value": 8 },
+                    { "type": "button", "text": "B", "id": "b", "location": "right", "right": 85, "top": 70, "bold": true, "input_value": 0 },
+                    { "type": "dpad", "id": "dpad", "location": "left", "left": "50%", "right": "50%", "joystickInput": false, "inputValues": [4, 5, 6, 7] },
+                    { "type": "button", "text": "Start", "id": "start", "location": "center", "left": 60, "fontSize": 15, "block": true, "input_value": 3 },
+                    { "type": "button", "text": "Select", "id": "select", "location": "center", "left": -5, "fontSize": 15, "block": true, "input_value": 2 },
+                    { "type": "button", "text": "Fast", "id": "speed_fast", "location": "center", "left": 95, "top": 50, "fontSize": 15, "block": true, "input_value": 27 },
+                    { "type": "button", "text": "Slow", "id": "speed_slow", "location": "center", "left": -35, "top": 50, "fontSize": 15, "block": true, "input_value": 29 }
+                ];
+
+                const script = document.createElement("script");
+                script.src = "data/loader.js";
+                document.body.appendChild(script);
+            }
+
+            importInput.onchange = async () => {
+                if (importInput.files.length === 0) return;
+                const file = importInput.files[0];
+                const bytes = new Uint8Array(await file.arrayBuffer());
+                const core = detectCore(bytes);
+                // 保存到应用内，重启后列表仍可见
+                try {
+                    await dbPut(file.name, bytes.buffer);
+                } catch (e) {
+                    console.warn("保存导入文件失败:", e);
+                }
+                start(file, file.name, core);
+            };
+
+            importBox.ondragover = () => importBox.setAttribute("drag", true);
+            importBox.ondragleave = () => importBox.removeAttribute("drag");
+
+            // NES 的 START 默认映射在键盘 Enter 上，鼠标点击画面原本无效；
+            // 这里把"点击游戏画面"映射为按一下 START，方便通过 PUSH START 标题画面
+            const START_BUTTON = 3;
+            document.addEventListener("click", (e) => {
+                if (e.target.tagName !== "CANVAS") return;
+                const ejs = window.EJS_emulator;
+                if (!ejs || !ejs.started || ejs.paused) return;
+                const parent = ejs.frontend.elements.parent;
+                if (document.activeElement !== parent) parent.focus();
+                ejs.gameManager.simulateInput(0, START_BUTTON, 1);
+                setTimeout(() => ejs.gameManager.simulateInput(0, START_BUTTON, 0), 120);
+            });
+
+            // 帧率监视：统计每秒帧数与最差帧间隔（>50ms 即明显卡顿）
+            function startFpsMeter() {
+                const meter = document.createElement("div");
+                meter.id = "fpsMeter";
+                meter.textContent = "…";
+                document.body.appendChild(meter);
+                let frames = 0, worst = 0, secStart = performance.now(), prev = secStart;
+                function tick(now) {
+                    frames++;
+                    const gap = now - prev;
+                    if (gap > worst) worst = gap;
+                    prev = now;
+                    if (now - secStart >= 1000) {
+                        const fps = Math.round(frames * 1000 / (now - secStart));
+                        const text = fps + "fps 峰值" + Math.round(worst) + "ms";
+                        meter.textContent = text;
+                        meter.style.color = worst > 60 ? "#ff7f7f" : (worst > 34 ? "#ffd27f" : "#7fff7f");
+                        console.log("[FPS] " + text);
+                        frames = 0; worst = 0; secStart = now;
+                    }
+                    requestAnimationFrame(tick);
+                }
+                requestAnimationFrame(tick);
+            }
+
+            function showControlHint() {
+                startFpsMeter();
+                // 桌面环境没有 touch，设置项不会自动应用，这里手动显示虚拟手柄；
+                // 延迟 400ms 以避开 EJS handleResize 里 250ms 后隐藏手柄的定时器
+                const ejs = window.EJS_emulator;
+                if (ejs?.frontend?.toggleVirtualGamepad) {
+                    setTimeout(() => {
+                        ejs.frontend.toggleVirtualGamepad(true);
+                        // canvas 在手柄之后插入、层级更高，会挡住按钮的点击；
+                        // 抬高容器层级但只对按钮本身开启指针事件，画布点击不受影响
+                        const parent = document.querySelector(".ejs_virtualGamepad_parent");
+                        if (parent) {
+                            parent.style.zIndex = 1000;
+                            parent.style.pointerEvents = "none";
+                            parent.querySelectorAll(".ejs_virtualGamepad_button, .ejs_dpad_main").forEach(el => {
+                                el.style.pointerEvents = "auto";
+                            });
+                        }
+                    }, 400);
+                }
+                const hint = document.createElement("div");
+                hint.id = "controlHint";
+                hint.textContent = "屏幕上的手柄按钮可以直接点击 ｜ 点击画面 = START ｜ 键盘: Enter=START · 方向键=十字键 · Z/X=B/A";
+                document.body.appendChild(hint);
+                setTimeout(() => hint.style.opacity = "0", 6000);
+                setTimeout(() => hint.remove(), 8000);
+            }
+
+            loadRomList();
+        </script>
+    </body>
+</html>

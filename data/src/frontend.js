@@ -2676,10 +2676,10 @@ class EJS_Frontend {
                 elems[info[i].location].appendChild(button);
                 const value = info[i].input_new_cores || info[i].input_value;
                 let downValue = info[i].joystickInput === true ? 0x7fff : 1;
-                this.ejs.addEventListener(button, "touchstart touchend touchcancel", (e) => {
+                this.ejs.addEventListener(button, "touchstart touchend touchcancel mousedown mouseup mouseleave", (e) => {
                     e.preventDefault();
                     const isAnalog = this.ejs.analogAxes.includes(value);
-                    if (e.type === "touchend" || e.type === "touchcancel") {
+                    if (["touchend", "touchcancel", "mouseup", "mouseleave"].includes(e.type)) {
                         e.target.classList.remove("ejs_virtualGamepad_button_down");
                         window.setTimeout(() => {
                             this.ejs.stopAutofire(0, value);
@@ -2728,14 +2728,14 @@ class EJS_Frontend {
                     right = 0,
                     angle = Math.atan(x / y) / (Math.PI / 180);
 
-                if (y <= -10) {
+                if (y <= -4) {
                     up = 1;
                 }
-                if (y >= 10) {
+                if (y >= 4) {
                     down = 1;
                 }
 
-                if (x >= 10) {
+                if (x >= 4) {
                     right = 1;
                     left = 0;
                     if (angle < 0 && angle >= -35 || angle > 0 && angle <= 35) {
@@ -2745,7 +2745,7 @@ class EJS_Frontend {
                     down = (angle > 0 && angle <= 55 ? 1 : 0);
                 }
 
-                if (x <= -10) {
+                if (x <= -4) {
                     right = 0;
                     left = 1;
                     if (angle < 0 && angle >= -35 || angle > 0 && angle <= 35) {
@@ -2774,6 +2774,12 @@ class EJS_Frontend {
 
             this.ejs.addEventListener(dpadMain, "touchstart touchmove", updateCb);
             this.ejs.addEventListener(dpadMain, "touchend touchcancel", cancelCb);
+            // 桌面环境支持鼠标按住拖动十字键（touch 事件的鼠标等价物）
+            this.ejs.addEventListener(dpadMain, "mousedown mousemove", (e) => {
+                if (e.type === "mousemove" && e.buttons !== 1) return;
+                updateCb({ preventDefault: () => {}, targetTouches: [{ clientX: e.clientX, clientY: e.clientY }] });
+            });
+            this.ejs.addEventListener(dpadMain, "mouseup mouseleave", () => cancelCb({ preventDefault: () => {} }));
 
 
             container.appendChild(dpadMain);
